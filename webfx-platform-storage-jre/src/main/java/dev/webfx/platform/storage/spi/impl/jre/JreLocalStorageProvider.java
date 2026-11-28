@@ -26,7 +26,17 @@ public final class JreLocalStorageProvider extends JreStorageProvider implements
             if (visibilityState == VisibilityState.HIDDEN)
                 storeProperties();
         });
-        //Runtime.getRuntime().addShutdownHook(new Thread(this::storeProperties));
+        // SAVED ON THE WAY OUT, which is the only chance a short-lived process gets. Changes are
+        // otherwise written by Scheduler.runOnIdle, and a one-shot command-line program exits through
+        // System.exit() without ever going idle — so nothing it stored, and nothing it REMOVED, ever
+        // reached the file. That cuts both ways and the second way is the dangerous one: the read-scope
+        // CLI clears this store at boot to get a stale session token off the disk, the clear succeeded in
+        // memory, every later read agreed it was gone, and the file kept it. It had been reporting a
+        // removal that never happened on every run for an afternoon.
+        //
+        // System.exit() runs shutdown hooks, so this is the hook's natural job. For the applications that
+        // DO go idle it changes nothing: storeProperties() is guarded by hasUnsavedChanges.
+        Runtime.getRuntime().addShutdownHook(new Thread(this::storeProperties));
     }
 
     private void loadProperties() {
