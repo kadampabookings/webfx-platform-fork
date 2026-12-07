@@ -26,7 +26,8 @@ import java.util.*;
  * <p>The typed value (or the refusal to type it) is kept in memory for the lifetime of the JVM, because the
  * substitution is re-evaluated each time the config key is read, and the developer should be asked only once.
  *
- * <p>Where nobody can answer (ex: a container), the variable is simply not resolved - this never blocks. Note that the
+ * <p>Where nobody can answer (ex: a container), or prompts are turned off ({@code WEBFX_PROMPT=never}), the variable
+ * is simply not resolved - this never blocks. Note that the
  * startup is paused while the developer types, so an event loop resolving the config at that time (ex: Vert.x) may
  * report itself as blocked. See {@link SecretPrompt} for how the value is asked for.
  *
@@ -85,7 +86,7 @@ public final class PromptVariablesResolver extends VariablesResolverBase {
 
     private static String prompt(String name, List<String> context) {
         if (!SecretPrompt.isPossible()) {
-            Console.log("⚠️ ‹ " + name + " › can't be prompted, as neither a desktop nor a terminal is available");
+            Console.log("⚠️ ‹ " + name + " › can't be prompted, as " + SecretPrompt.impossibilityReason());
             return null;
         }
         Console.log("🔑 Waiting for ‹ " + name + " › to be typed (the startup is paused until then)");

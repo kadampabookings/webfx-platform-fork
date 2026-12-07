@@ -33,7 +33,7 @@ public class ApplicationJobsInitializer implements ApplicationModuleBooter {
     public void bootModule() {
         PROVIDED_JOBS = Collections.listOf(ServiceLoader.load(ApplicationJob.class));
         log(PROVIDED_JOBS.size() + " provided application jobs:");
-        runJobPhase("Initializing", ApplicationBooter::initApplicationJob);
+        runJobPhase("Initializing", ApplicationBooter::initApplicationJob, true);
     }
 
     /**
@@ -54,10 +54,28 @@ public class ApplicationJobsInitializer implements ApplicationModuleBooter {
      * /health at 503 independently of this loop — so a truly critical failure still prevents the
      * blue/green swap even though we continue here.
      *
+     * That is the behaviour where no {@link ApplicationJobFailures#setBootAbort abort} is set. The server sets
+     * one, and stops instead (see {@link #runJobPhase(String, Consumer, boolean)}): a readiness gate only hides a
+     * task from the load balancer, and on 2026-12-07 a security job that threw half-way through left a server
+     * serving clients without the rules it had not registered yet.
+     *
      * @param verb   present-participle label for the boot log line ("Initializing" / "Starting" / "Stopping")
      * @param action the lifecycle operation to apply to each job
      */
     static void runJobPhase(String verb, Consumer<ApplicationJob> action) {
+        runJobPhase(verb, action, false);
+    }
+
+    /**
+     * As {@link #runJobPhase(String, Consumer)}, and when {@code abortOnFailure} and the platform has set an
+     * {@link ApplicationJobFailures#setBootAbort abort} (the server does), a failure stops the boot: after the
+     * whole phase when initialising, so that every failing job is reported, and nothing listens yet then; at
+     * the first failure when starting, because a job started after it may be the one that opens the server to
+     * clients.
+     */
+    static void runJobPhase(String verb, Consumer<ApplicationJob> action, boolean abortOnFailure) {
+        ApplicationJobFailures.BootAbort abort = abortOnFailure ? ApplicationJobFailures.getBootAbort() : null;
+        boolean abortAtFirstFailure = abort != null && "Starting".equals(verb);
         List<String> failedJobs = new ArrayList<>();
         for (ApplicationJob job : PROVIDED_JOBS) {
             String jobName = job.getClass().getSimpleName();
@@ -68,17 +86,23 @@ public class ApplicationJobsInitializer implements ApplicationModuleBooter {
                                     // ExceptionInInitializerError) are exactly the kind that used to abort the loop.
                 failedJobs.add(jobName);
                 Console.error("!!! Application job " + jobName + " FAILED while " + verb.toLowerCase()
-                        + " — skipping it and continuing with the remaining jobs", t);
+                        + (abort == null ? " — skipping it and continuing with the remaining jobs"
+                           : abortAtFirstFailure ? " — stopping the boot" : " — stopping the boot once every job is initialised"), t);
                 // Retain the failure so an admin surface (e.g. the /monitor page) can report it long
                 // after these startup logs have scrolled away. record() never throws.
                 ApplicationJobFailures.record(verb, jobName, t);
+                if (abortAtFirstFailure)
+                    break;
             }
         }
         // A single greppable summary line so a partially-booted server announces itself at the end of the
         // phase instead of being diagnosed later from write failures far from the cause.
-        if (!failedJobs.isEmpty())
+        if (!failedJobs.isEmpty()) {
             Console.error("!!! " + failedJobs.size() + " application job(s) FAILED while " + verb.toLowerCase()
-                    + ": " + failedJobs + " — the server may be only partially functional");
+                    + ": " + failedJobs + (abort != null ? " — stopping the boot" : " — the server may be only partially functional"));
+            if (abort != null)
+                abort.abort(verb, failedJobs);
+        }
     }
 
 }

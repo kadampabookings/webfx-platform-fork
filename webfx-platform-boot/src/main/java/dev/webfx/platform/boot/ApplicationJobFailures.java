@@ -54,7 +54,40 @@ public final class ApplicationJobFailures {
     private static final int MAX_FAILURES = 200; // far above any real job count — only a runaway-reboot backstop
     private static final List<Failure> FAILURES = new ArrayList<>();
 
+    /**
+     * What a platform does when a job fails to initialise or start. Called by the boot loop with the names of the
+     * jobs that failed; it is not expected to return.
+     */
+    public interface BootAbort {
+        void abort(String phase, List<String> failedJobNames);
+    }
+
+    private static BootAbort bootAbort;
+
     private ApplicationJobFailures() {}
+
+    /**
+     * Makes a job failure while initialising or starting STOP the boot, instead of being logged and skipped.
+     *
+     * <p>Set by the server booter (webfx-platform-boot-vertx). Skipping a failed job keeps the rest of the
+     * application usable, which suits a client; on a server it can mean serving with half the rules a job was
+     * registering. On 2026-12-07 ProtectedEntityWritesJob.onInit threw on staging half-way through, and the
+     * server served clients for hours with no row scopes and no write policies, because the read and write
+     * enforcement passes when nothing is registered. A server that cannot finish its boot must not serve.
+     *
+     * <p>Every job, not only those that call themselves security-critical: an opt-in would fail open on the
+     * first job that forgot it, and the jobs registering security rules are many (authentication, session keys,
+     * the query and submit interceptors, the read and write policies). With no abort set (browser, CLI), a
+     * failure is logged and skipped as before.
+     */
+    public static synchronized void setBootAbort(BootAbort abort) {
+        bootAbort = abort;
+    }
+
+    /** The abort set by {@link #setBootAbort}, or null when a failed job is to be skipped. */
+    public static synchronized BootAbort getBootAbort() {
+        return bootAbort;
+    }
 
     /**
      * Records one job failure. Never throws: it is called from the boot loop's catch block, so a
