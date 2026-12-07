@@ -86,7 +86,8 @@ public class ApplicationJobsInitializer implements ApplicationModuleBooter {
                                     // ExceptionInInitializerError) are exactly the kind that used to abort the loop.
                 failedJobs.add(jobName);
                 Console.error("!!! Application job " + jobName + " FAILED while " + verb.toLowerCase()
-                        + " — skipping it and continuing with the remaining jobs", t);
+                        + (abort == null ? " — skipping it and continuing with the remaining jobs"
+                           : abortAtFirstFailure ? " — stopping the boot" : " — stopping the boot once every job is initialised"), t);
                 // Retain the failure so an admin surface (e.g. the /monitor page) can report it long
                 // after these startup logs have scrolled away. record() never throws.
                 ApplicationJobFailures.record(verb, jobName, t);
