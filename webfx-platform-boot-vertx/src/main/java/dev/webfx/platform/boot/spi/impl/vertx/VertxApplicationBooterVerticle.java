@@ -1,12 +1,14 @@
 package dev.webfx.platform.boot.spi.impl.vertx;
 
 import dev.webfx.platform.boot.ApplicationBooter;
+import dev.webfx.platform.boot.ApplicationJobFailures;
 import dev.webfx.platform.boot.spi.ApplicationBooterProvider;
 import dev.webfx.platform.reflect.RArray;
 import dev.webfx.platform.util.vertx.VertxInstance;
 import io.vertx.core.AbstractVerticle;
 
 import java.lang.reflect.Array;
+import java.util.List;
 
 /**
  * There are 2 possible entry points:
@@ -34,8 +36,30 @@ public final class VertxApplicationBooterVerticle extends AbstractVerticle imple
     public void start() { // Entry point 2) called from the main event loop thread
         // Passing vertx to the VertxInstance for further use by other modules
         VertxInstance.setVertx(vertx);
+        // A server that cannot finish its boot must not serve (see ApplicationJobFailures.setBootAbort)
+        ApplicationJobFailures.setBootAbort(VertxApplicationBooterVerticle::abortBoot);
         // Executing the default application boot (now that vertx is set and that we are in the event loop thread)
         ApplicationBooterProvider.defaultBoot(); // boot modules and set up the shutdown hook
+    }
+
+    /**
+     * Stops the process when a job failed to initialise or start: the jobs register the server's security rules
+     * (authentication, read and write policies), and the read and write enforcement passes when nothing is
+     * registered, so a half-booted server serves without them. The HTTP listener opens in a job's onStart, so
+     * after an initialisation failure no client has connected yet.
+     *
+     * <p>halt, not exit: exit runs the shutdown hook, which stops the jobs and closes Vert.x from this event-loop
+     * thread that it would have to wait on. Nothing has been served, so there is nothing to drain. The exit code
+     * makes the container fail the task rather than keep it.
+     */
+    private static void abortBoot(String phase, List<String> failedJobNames) {
+        String message = "!!! BOOT ABORTED: application job(s) " + failedJobNames + " FAILED while " + phase.toLowerCase()
+            + " — stopping the server rather than serving without them (their errors are logged above)";
+        String frame = "!".repeat(Math.min(message.length(), 120));
+        System.out.flush();
+        System.err.println(frame + "\n" + message + "\n" + frame);
+        System.err.flush();
+        Runtime.getRuntime().halt(1);
     }
 
     @Override
