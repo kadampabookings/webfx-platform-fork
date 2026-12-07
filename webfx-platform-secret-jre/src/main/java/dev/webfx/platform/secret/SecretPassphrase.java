@@ -53,8 +53,8 @@ public final class SecretPassphrase {
             }
         }
         if (!SecretPrompt.isPossible())
-            throw new SecretException(fileLabel + " is encrypted, but there is no way to ask for its passphrase here"
-                                      + " (no desktop and no terminal). Set " + ENVIRONMENT_VARIABLE + " instead.");
+            throw new SecretException(fileLabel + " is encrypted, but its passphrase can't be asked for here, as "
+                                      + SecretPrompt.impossibilityReason() + ". Set " + ENVIRONMENT_VARIABLE + " instead.");
         WrongPassphraseException lastFailure = null;
         for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
             char[] typed = SecretPrompt.ask("Passphrase for " + fileLabel,

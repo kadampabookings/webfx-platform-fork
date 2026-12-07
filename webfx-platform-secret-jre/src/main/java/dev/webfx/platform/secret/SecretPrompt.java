@@ -22,25 +22,52 @@ import java.util.Objects;
  * Note that a terminal IS a terminal wherever it is attached: a container run interactively will ask,
  * and wait for as long as it takes - there is no timeout, because the person typing may need a while.
  *
+ * <p><b>Never prompting.</b> {@value #ENVIRONMENT_VARIABLE}{@code =never} turns every prompt off, desktop or not: a
+ * launch nobody is watching (an agent, a script) then fails at once with a reason, instead of opening a dialog on
+ * somebody's screen and waiting. The dialog is not only a wait: whoever answers it hands the secret to whatever
+ * process asked, so a process started by an automated session must not be able to ask. It is an environment
+ * variable rather than a system property so that it can be set once for a whole environment, and inherited by
+ * every process started there, rather than remembered on each command line. Only {@code never} is recognised.
+ *
  * @author Bruno Salmon
  */
 public final class SecretPrompt {
 
     public enum Preference { DIALOG_FIRST, TERMINAL_FIRST }
 
+    /** Set to {@code never} to turn every prompt off (see the class description). */
+    public static final String ENVIRONMENT_VARIABLE = "WEBFX_PROMPT";
+
     private SecretPrompt() {}
 
-    /** Whether there is any way to ask - false with no desktop and no terminal, where callers must not wait. */
+    /** Whether prompting is turned off by {@value #ENVIRONMENT_VARIABLE}{@code =never}. */
+    public static boolean isDisabled() {
+        String value = System.getenv(ENVIRONMENT_VARIABLE);
+        return value != null && "never".equalsIgnoreCase(value.trim());
+    }
+
+    /**
+     * Whether there is any way to ask - false where callers must not wait: prompting turned off, or no desktop and no
+     * terminal. {@link #impossibilityReason()} says which, for the caller's message.
+     */
     public static boolean isPossible() {
-        return hasDesktop() || isTerminal(System.console());
+        return !isDisabled() && (hasDesktop() || isTerminal(System.console()));
+    }
+
+    /** Why {@link #isPossible()} is false, worded to end a sentence such as "... can't be asked for, as ...". */
+    public static String impossibilityReason() {
+        return isDisabled() ? "prompts are turned off (" + ENVIRONMENT_VARIABLE + "=never)"
+                            : "neither a desktop nor a terminal is available";
     }
 
     /**
      * @param label what is being asked for, shown to the person (never a secret value itself)
      * @param context lines shown above the field, ex: which database - non-secret values only
-     * @return what was typed, to be wiped by the caller, or null if refused or impossible
+     * @return what was typed, to be wiped by the caller, or null if refused, impossible or turned off
      */
     public static char[] ask(String label, List<String> context, Preference preference) {
+        if (isDisabled()) // checked here too, so that a caller that didn't ask isPossible() first still can't prompt
+            return null;
         List<String> contextLines = context == null ? List.of() : context;
         boolean desktop = hasDesktop();
         if (desktop && preference == Preference.DIALOG_FIRST) {
